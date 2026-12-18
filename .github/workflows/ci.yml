@@ -2,7 +2,11 @@ name: CI
 
 on:
   pull_request:
+  # Pull requests get the pull_request run. A push run on a PR branch builds
+  # the same commit a second time on a second runner.
   push:
+    branches:
+      - main
 
 permissions:
   contents: read
@@ -19,8 +23,12 @@ jobs:
       - name: Install Nix
         uses: cachix/install-nix-action@v31
         with:
+          # cores caps NIX_BUILD_CORES, which sets cargo -j. With all 4 cores,
+          # the parallel rustc jobs for codex-tui, codex-exec, and codex-cli
+          # can exhaust the runner's 16 GB, and the build is OOM-killed.
           extra_nix_config: |
             experimental-features = nix-command flakes
+            cores = 2
 
       - name: Install just
         uses: taiki-e/install-action@just
