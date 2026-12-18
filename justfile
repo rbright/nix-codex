@@ -9,6 +9,13 @@ collect_nix_files := 'mapfile -t files < <(rg --files -g "*.nix"); if [[ "${#fil
 default:
     @just --list
 
+# Install what a fresh checkout needs (git hooks).
+install: prek-install
+
+# Install the configured git hooks with prek.
+prek-install:
+    nix develop '{{ tooling_flake }}' -c prek install
+
 # Format tracked Nix files.
 fmt:
     nix develop '{{ tooling_flake }}' -c bash -euo pipefail -c '{{ collect_nix_files }} nixfmt "${files[@]}"'
