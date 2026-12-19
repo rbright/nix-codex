@@ -85,17 +85,15 @@ Workflow: `.github/workflows/update-codex.yml`
 - Ignores pre-release tags (alpha/beta/rc) and rejects non-`X.Y.Z` manual overrides.
 - If newer than `package.nix`, runs `scripts/update-package.sh`, then runs `just validate-update` before opening/updating a PR.
 - `just validate-update` performs lightweight linting plus `nix build --dry-run 'path:.#codex'`.
-- Leaves the full `just build` compile to the normal PR CI workflow.
-- Waits for the PR `CI` run on the PR head commit, then squash-merges that commit. A failed CI run fails the updater and leaves the PR open.
+- Leaves the full `just build` compile to the CI workflow.
+- Uses only the workflow `GITHUB_TOKEN`. A PR opened with that token starts no `pull_request` run, so the updater dispatches the `CI` workflow on the PR branch.
+- Waits for that `CI` run on the PR head commit, then squash-merges that commit. A failed CI run fails the updater and leaves the PR open.
+- After the merge, dispatches the release workflow on `main`, because the `GITHUB_TOKEN` merge starts no push run.
 
 ### One-time repository setup
 
-1. Add repo secret `CODEX_UPDATER_TOKEN` (fine-grained PAT scoped to this repo):
-   - **Contents**: Read and write
-   - **Pull requests**: Read and write
-2. In repository settings → **Actions → General**:
-   - Set workflow permissions to **Read and write permissions**.
-   - Enable **Allow GitHub Actions to create and approve pull requests**.
+1. In repository settings → **Actions → General**, enable **Allow GitHub Actions to create and approve pull requests**.
+2. No secret is required. The workflow grants its `GITHUB_TOKEN` the `actions`, `contents`, and `pull-requests` write permissions it needs.
 3. No branch protection is required. The updater waits for CI itself.
 
 Manual trigger:
@@ -107,7 +105,8 @@ Manual trigger:
 
 Workflow: `.github/workflows/release-codex.yml`
 
-- Runs on pushes to `main` when `package.nix` changes.
+- Runs on pushes to `main` when `package.nix` changes, and on manual dispatch. The updater dispatches it after each merge.
+- On a dispatched run, no previous version is known, so it creates the `v<version>` release only when that release does not exist.
 - Compares previous and current `package.nix` `version` values.
 - Creates a GitHub release + tag named `v<version>` only when the packaged version changes.
 - Skips docs-only merges and other changes that do not modify `package.nix` version.

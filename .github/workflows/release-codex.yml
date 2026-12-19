@@ -6,6 +6,9 @@ on:
       - main
     paths:
       - package.nix
+  # The updater merges with GITHUB_TOKEN, which starts no push run, so it
+  # dispatches this workflow on main. Existing releases are skipped.
+  workflow_dispatch:
 
 permissions:
   contents: write
