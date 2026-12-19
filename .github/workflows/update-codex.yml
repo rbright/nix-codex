@@ -11,7 +11,8 @@ on:
         type: string
 
 permissions:
-  actions: read
+  # actions: write lets GITHUB_TOKEN dispatch CI and release runs.
+  actions: write
   contents: write
   pull-requests: write
 
@@ -108,18 +109,6 @@ jobs:
           echo "update_required=true" >> "$GITHUB_OUTPUT"
           echo "Update required: ${current_version} -> ${latest_version}"
 
-      - name: Validate updater token
-        if: steps.detect.outputs.update_required == 'true'
-        shell: bash
-        env:
-          CODEX_UPDATER_TOKEN: ${{ secrets.CODEX_UPDATER_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [[ -z "${CODEX_UPDATER_TOKEN}" ]]; then
-            echo "CODEX_UPDATER_TOKEN secret is required to create and merge PRs." >&2
-            exit 1
-          fi
-
       - name: Install Nix
         if: steps.detect.outputs.update_required == 'true'
         uses: cachix/install-nix-action@v31
@@ -159,7 +148,7 @@ jobs:
         id: cpr
         uses: peter-evans/create-pull-request@v6
         with:
-          token: ${{ secrets.CODEX_UPDATER_TOKEN }}
+          token: ${{ github.token }}
           commit-message: "chore(deps): update codex to rust-v${{ steps.detect.outputs.latest_version }}"
           branch: automation/update-codex
           delete-branch: true
@@ -175,31 +164,39 @@ jobs:
             - `src.hash`
             - `Cargo.lock`
 
-      # main has no required status checks, so GitHub auto-merge cannot wait for CI:
-      # it rejects pending PRs ("unstable status") and merges clean PRs immediately.
-      # Wait for the PR CI run on the exact head commit, then merge that commit.
+      # Events made with GITHUB_TOKEN start no workflow runs, so this PR gets no
+      # pull_request CI run. workflow_dispatch is the one event GITHUB_TOKEN may
+      # trigger: dispatch CI on the update branch. Its checks attach to the PR
+      # head commit. main has no required status checks, so GitHub auto-merge
+      # cannot wait for CI. Wait for the dispatched run on the exact head commit,
+      # then merge that commit.
       - name: Merge pull request after CI passes
         if: steps.cpr.outputs.pull-request-number != ''
         shell: bash
         env:
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
-          CODEX_UPDATER_TOKEN: ${{ secrets.CODEX_UPDATER_TOKEN }}
           HEAD_SHA: ${{ steps.cpr.outputs.pull-request-head-sha }}
+          PULL_REQUEST_BRANCH: ${{ steps.cpr.outputs.pull-request-branch }}
           PULL_REQUEST_NUMBER: ${{ steps.cpr.outputs.pull-request-number }}
         run: |
           set -euo pipefail
+
+          # Ignore older dispatched runs on the same commit. The margin covers clock skew.
+          dispatched_after="$(date -u -d '-1 minute' +%Y-%m-%dT%H:%M:%SZ)"
+          gh workflow run ci.yml --ref "${PULL_REQUEST_BRANCH}"
 
           run_id=""
           for _ in $(seq 1 60); do
             run_id="$(
               gh run list \
                 --workflow ci.yml \
-                --event pull_request \
+                --event workflow_dispatch \
+                --branch "${PULL_REQUEST_BRANCH}" \
                 --commit "${HEAD_SHA}" \
-                --limit 1 \
-                --json databaseId \
-                --jq '.[0].databaseId // empty'
+                --limit 5 \
+                --json databaseId,createdAt \
+                --jq "[.[] | select(.createdAt >= \"${dispatched_after}\")][0].databaseId // empty"
             )"
             if [[ -n "${run_id}" ]]; then
               break
@@ -215,6 +212,16 @@ jobs:
           echo "Waiting for CI run ${run_id} on ${HEAD_SHA}."
           gh run watch "${run_id}" --exit-status --interval 60
 
-          GH_TOKEN="${CODEX_UPDATER_TOKEN}" gh pr merge "${PULL_REQUEST_NUMBER}" \
+          gh pr merge "${PULL_REQUEST_NUMBER}" \
             --squash \
             --match-head-commit "${HEAD_SHA}"
+
+      # The GITHUB_TOKEN merge push starts no push run on main, so start the
+      # release workflow explicitly. It skips versions that already have a release.
+      - name: Start release workflow
+        if: steps.cpr.outputs.pull-request-number != ''
+        shell: bash
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run release-codex.yml --ref main
