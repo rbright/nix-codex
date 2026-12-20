@@ -1,0 +1,13 @@
+title = "nix-codex gitleaks"
+
+[extend]
+useDefault = true
+
+# Cargo.lock comes from upstream codex. The generic-api-key rule reads the
+# crate name "crypto_secretbox" in a dependency list as a key assignment.
+[[allowlists]]
+description = "crypto_secretbox crate name in Cargo.lock"
+condition = "AND"
+paths = ['''^Cargo\.lock$''']
+regexTarget = "match"
+regexes = ['''crypto_secretbox''']
